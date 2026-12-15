@@ -1,0 +1,155 @@
+---
+title: "Gout and PM 2.5"
+output:
+  html_document:
+    code_folding: hide
+    toc: yes
+    toc_depth: 3
+    number_sections: yes
+    theme: united
+  pdf_document:
+    toc: yes
+    toc_depth: '3'
+csl: american-medical-association.csl
+---
+
+
+```{r setup,include=FALSE,results='hide'}
+rm(list = ls())
+# library(readxl)
+# library(reshape2)
+library(ggplot2)
+library(dplyr)
+options(digits=3)
+library(knitr)
+#library(survey)
+# library(glmnet)
+# library(psych)
+# library(ggpubr)
+# library(lme4)
+# library(lmerTest)
+#library(kableExtra)
+#library(stringr)
+#library(MASS)
+#library(survival)
+#library(survminer)
+#library(mice)
+#require(haven)
+
+# Use the following require() if rendering with html output instead of notebook
+#require(Hmisc)
+#require(rms)
+# options(prType='html')
+# options(grType='plotly') 
+# knitrSet(lang='markdown', h=4.5, w=6)
+ # mu <- markupSpecs$html   # markupSpecs is in Hmisc
+ # cap  <- mu$cap           # function to output html caption
+ # lcap <- mu$lcap          # for continuation for long caption
+# These last 2 functions are used by the putHfig function in Hmisc
+
+ # opts_chunk$set(fig.width=12, fig.height=9, fig.path='images/',
+ #                echo=FALSE, warning=FALSE, message=FALSE, comment=NA)
+
+knitr::opts_chunk$set(warning = FALSE, message = FALSE)
+  
+library(table1)
+library(lubridate)
+ 
+#incident_gout <- read.csv("/share/pi/stamang/gout analysis/incident_gout_individual_ca.csv", header=T)
+library(readr)
+PM25<-read_csv("/home/yl587/PM25data/PM25monthly_with_quartile.csv")
+
+#length(unique(incident_gout$Internalpatientid))
+
+#summary(as.Date(incident_gout$Condition.documented.date.datetime))
+
+# zipfile <- "/share/pi/stamang/SynthVet/demographics_event.zip"
+# unzipped_files <- unzip(zipfile, list = TRUE)
+# print(unzipped_files)
+
+# demo <- read.csv(unz("/share/pi/stamang/SynthVet/demographics_event.zip", "demographics_event.csv"))
+# head(demo)
+# 
+# demo2 <- read.csv(unz("/share/pi/stamang/SynthVet/demographics_static.zip", "demographics_static.csv"))
+# head(demo2)
+# 
+# demo3 <- read.csv(unz("/share/pi/stamang/SynthVet/demographics_restricted.zip", "demographics_restricted.csv"))
+# head(demo3)
+# 
+# demo_c<-demo%>%
+#   left_join(demo2,by="Internalpatientid")%>%
+#   left_join(demo3,by="Internalpatientid")
+
+incident_gout<-read.csv("/share/pi/stamang/gout analysis/incident_gout_individual_ca_with_demo2019_meds.csv")
+
+
+# check<-subset(all,Internalpatientid%in%subset(all,Gout==1)$Internalpatientid)
+# table1::table1(~pm_mean_for_month|Gout,data=check)
+#names(demo_c)
+```
+
+## PM 2.5
+```{r}
+
+PM25$county_geocode<-as.numeric(PM25$county_geocode)
+
+incident_gout$Dispensed.date.datetime<-as.Date(incident_gout$Dispensed.date.datetime)
+
+incident_gout2<-incident_gout%>%
+  filter(as.Date(Dispensed.date.datetime)>="2011-12-01"&as.Date(Dispensed.date.datetime)<="2019-12-31")%>%
+  mutate(exposure_date= paste( year(as.Date(Dispensed.date.datetime)), "-",as.numeric(month(as.Date(Dispensed.date.datetime)))-1))%>%
+  left_join(PM25,by=c("FIPS_to_match"="county_geocode","exposure_date"="ym"))
+
+no_incident_gout<-incident_gout%>%
+  filter(as.Date(Dispensed.date.datetime)>="2011-12-01"&as.Date(Dispensed.date.datetime)<="2019-12-31")%>%
+   mutate(exposure_date= paste( year(as.Date(Dispensed.date.datetime)), "-",as.numeric(month(as.Date(Dispensed.date.datetime)))-1))%>%
+  left_join(PM25,by=c("FIPS_to_match"="county_geocode"))%>%
+  anti_join(incident_gout2,by=(c("Internalpatientid","ym"="exposure_date")))
+
+
+no_incident_gout$Gout<-0
+
+
+all<-bind_rows(no_incident_gout,incident_gout2)%>%filter(!is.na(pm_mean_for_month))
+
+
+#all<-all%>%left_join(demo_c,by="Internalpatientid")
+# see<-subset(all,Gout==1)
+# names(all)
+
+#install.packages("fixest") # if not installed
+# library(fixest)
+# 
+# # Example: binary outcome Y (0/1), predictors X1, X2
+# # id = individual identifier, year = time variable
+# 
+# lpm <- feols(Gout ~ pm_mean_for_month| Internalpatientid+First_day_of_month , data = all)
+# 
+# # Clustered standard errors (typical in panel LPM)
+# etable(lpm, se = "cluster", cluster = ~ Internalpatientid )
+# 
+# summary(lpm)
+
+library(geepack)
+library(gee)
+all<-all[order(all$Internalpatientid),]
+
+
+all$X2011.Smoker<-factor(all$X2011.Smoker,levels=c(-1,1),labels=c("Nonsmoker","Current"))
+
+
+
+
+f2<-geeglm(Gout~pm_mean_for_month,data=all,family=binomial(link="logit"),id=factor(Internalpatientid), corstr="exchangeable")
+
+summary(f2)
+
+f2<-geeglm(Gout~pm_mean_for_month+Age.at.event+Gender+Marital.status+ Ruca.category+Races+X2011.Avg.BMI+X2011.Smoker,data=na.omit(subset(all, select = c(pm_mean_for_month,Age.at.event,Gender,Marital.status, Ruca.category,Races,Internalpatientid,Gout,X2011.Avg.BMI,X2011.Smoker))),family=binomial(link="logit"),id=factor(Internalpatientid), corstr="exchangeable")
+
+summary(f2)
+
+#table(all$Gout)
+
+
+
+```
